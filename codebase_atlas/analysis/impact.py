@@ -1,11 +1,13 @@
 """Change-impact analysis: who depends on a file or symbol, and what breaks."""
 import posixpath
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from ..model import TYPE_KINDS
 from ..resolver import python_dotted_name
 from .roles import is_test_path
+
+RISK_RANK = {"none": 0, "low": 1, "medium": 2, "high": 3}
 
 
 @dataclass
@@ -158,3 +160,59 @@ def _risk(result):
     is_type = any(s and s.kind in TYPE_KINDS for _, s in result.definitions)
     shape = "; type changes ripple to every user" if is_type else ""
     return level, f"{len(direct)} direct and {len(non_test) - len(direct)} transitive non-test dependent(s); {tested}{shape}"
+
+
+def serialize_impact(result):
+    """Return a JSON-serializable dict for a single ImpactResult."""
+    data = asdict(result)
+    data["definitions"] = [
+        {"path": p, "symbol": s.qualified_name if s else None, "line": s.line if s else None}
+        for p, s in result.definitions
+    ]
+    data["direct_count"] = len(result.direct)
+    data["transitive_count"] = len(result.transitive)
+    return data
+
+
+def analyze_impact_batch(atlas, targets):
+    """Analyze one or more targets and aggregate blast-radius summary."""
+    seen = set()
+    cleaned = []
+    for raw in targets:
+        item = str(raw).strip()
+        if item and item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+
+    results = []
+    unresolved = []
+    direct_paths = set()
+    transitive_paths = set()
+    covering_tests = set()
+    overall_risk = "none"
+
+    for target in cleaned:
+        res = analyze_impact(atlas, target)
+        if res is None:
+            unresolved.append(target)
+            continue
+        results.append(res)
+        if RISK_RANK[res.risk] > RISK_RANK[overall_risk]:
+            overall_risk = res.risk
+        direct_paths.update(a.path for a in res.direct)
+        transitive_paths.update(a.path for a in res.transitive)
+        covering_tests.update(res.tests)
+
+    return {
+        "targets": cleaned,
+        "overall_risk": overall_risk,
+        "summary": {
+            "analyzed_count": len(results),
+            "unresolved_count": len(unresolved),
+            "direct_dependents": sorted(direct_paths),
+            "transitive_dependents": sorted(transitive_paths - direct_paths),
+            "covering_tests": sorted(covering_tests),
+        },
+        "results": [serialize_impact(r) for r in results],
+        "unresolved": unresolved,
+    }

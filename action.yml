@@ -1,0 +1,96 @@
+name: Codebase Atlas Impact & Drift
+description: Deterministic change-impact blast-radius analysis and architecture drift checks for pull requests. Offline, stdlib-only.
+branding:
+  icon: map
+  color: blue
+
+inputs:
+  repo:
+    description: Path to the repository root to analyze.
+    required: false
+    default: "."
+  files:
+    description: Optional newline- or comma-separated list of changed file paths (if omitted, detected from git diff).
+    required: false
+    default: ""
+  base-ref:
+    description: Base git ref or SHA for computing changed files when `files` is not set.
+    required: false
+    default: ""
+  head-ref:
+    description: Head git ref or SHA for computing changed files when `files` is not set.
+    required: false
+    default: "HEAD"
+  snapshot:
+    description: Optional path to a saved Codebase Atlas snapshot JSON for structural drift detection.
+    required: false
+    default: ""
+  exclude:
+    description: Optional newline- or comma-separated directory names to skip in addition to defaults.
+    required: false
+    default: ""
+  fail-on-drift:
+    description: Exit non-zero when structural drift is detected against the snapshot.
+    required: false
+    default: "false"
+  fail-on-high-risk:
+    description: Exit non-zero when any changed file has HIGH blast-radius risk.
+    required: false
+    default: "false"
+  post-comment:
+    description: Post or update a pull request comment with the Markdown blast-radius report.
+    required: false
+    default: "false"
+  github-token:
+    description: GitHub token with pull-requests write permission when `post-comment` is true.
+    required: false
+    default: ${{ github.token }}
+  comment-marker:
+    description: HTML marker used to find and update an existing PR comment.
+    required: false
+    default: "<!-- codebase-atlas-report -->"
+
+outputs:
+  overall-risk:
+    description: Highest blast-radius risk across analyzed files (high, medium, low, or none).
+    value: ${{ steps.atlas.outputs.overall-risk }}
+  analyzed-count:
+    description: Number of changed files matched in the codebase map.
+    value: ${{ steps.atlas.outputs.analyzed-count }}
+  direct-dependents-count:
+    description: Total unique direct dependents across all changed files.
+    value: ${{ steps.atlas.outputs.direct-dependents-count }}
+  transitive-dependents-count:
+    description: Total unique transitive dependents across all changed files.
+    value: ${{ steps.atlas.outputs.transitive-dependents-count }}
+  has-drift:
+    description: Whether structural drift was detected against the snapshot (true or false).
+    value: ${{ steps.atlas.outputs.has-drift }}
+  report-markdown:
+    description: Rendered Markdown blast-radius and drift report.
+    value: ${{ steps.atlas.outputs.report-markdown }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - id: atlas
+      name: Run Codebase Atlas analysis
+      shell: bash
+      env:
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_HEAD_REF: ${{ inputs.head-ref }}
+        INPUT_SNAPSHOT: ${{ inputs.snapshot }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_FAIL_ON_DRIFT: ${{ inputs.fail-on-drift }}
+        INPUT_FAIL_ON_HIGH_RISK: ${{ inputs.fail-on-high-risk }}
+        INPUT_POST_COMMENT: ${{ inputs.post-comment }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_COMMENT_MARKER: ${{ inputs.comment-marker }}
+      run: python3 "${{ github.action_path }}/scripts/run_action.py"

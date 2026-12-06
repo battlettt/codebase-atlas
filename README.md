@@ -7,10 +7,13 @@ issues, and drift detection as the code changes.
 
 It works with **Python, TypeScript/JavaScript, and Go**, runs **fully offline**,
 and uses **only the Python 3.11+ standard library**. It does not need a language
-model.
+model. Use it from the **CLI**, connect it to AI coding agents over **stdio MCP**
+(Claude Code, Cursor, and any MCP client), or run it in pull requests with the
+built-in **GitHub Action**.
 
 ```
 python -m codebase_atlas map path/to/repo       # or: bin/atlas map path/to/repo
+python -m codebase_atlas mcp                    # stdio JSON-RPC 2.0 MCP server
 ```
 
 ## Install / run
@@ -20,10 +23,111 @@ There is nothing to install. From a checkout:
 | Way to run | Command |
 |---|---|
 | Module | `python -m codebase_atlas <command> ...` |
-| Script | `bin/atlas <command> ...` |
-| Installed | `pip install .` provides an `atlas` console script (optional) |
+| Script | `bin/atlas <command> ...` and `bin/atlas-mcp` |
+| Installed | `pip install .` provides `atlas` and `atlas-mcp` console scripts (optional) |
 
-## Commands
+## MCP Server (Claude Code, Cursor, and coding agents)
+
+Codebase Atlas includes a zero-dependency JSON-RPC 2.0 stdio MCP server
+(`codebase_atlas/mcp.py`) that supports both NDJSON and `Content-Length` framing.
+Every tool is read-only, deterministic, offline, and grounded in parsed source code.
+
+| Tool | What it returns |
+|---|---|
+| `atlas_map` | Architecture map: modules with roles and summaries, entry points, dependency graph with line-level reasons, and data flow. Pass `module` for one file in full detail. |
+| `atlas_reading_order` | Prioritized start-here reading order (README, entry points, dependencies before dependents, tests last). |
+| `atlas_impact` | Change-impact and blast-radius analysis for one or more modified file paths, module names, or symbol names (`targets` or `target`), with direct/transitive dependents, covering tests, and risk levels. |
+| `atlas_ask` | Grounded retrieval Q&A with exact `file:line` citations. Works offline with zero LLM keys and refuses honestly when unsupported. |
+| `atlas_drift` | Compares a saved snapshot JSON against the current repository and flags added, removed, or changed modules, edges, and symbols. |
+| `atlas_good_first_issues` | Ranked starter areas (TODO/FIXME comments, undocumented public symbols, small untested functions) with score breakdowns. |
+
+Start the server with `atlas mcp`, `atlas-mcp`, `python -m codebase_atlas mcp`, or `bin/atlas-mcp`. Pass `--repo /path/to/repo` (or set `ATLAS_DEFAULT_REPO`) if you want tool calls to default to a repository when `repo` is omitted.
+
+### Claude Code configuration
+
+Add to `.mcp.json` in your repository (or run `claude mcp add codebase-atlas -- atlas-mcp`):
+
+```json
+{
+  "mcpServers": {
+    "codebase-atlas": {
+      "command": "python3",
+      "args": ["-m", "codebase_atlas", "mcp"],
+      "cwd": "/path/to/codebase-atlas"
+    }
+  }
+}
+```
+
+If installed with `pip install .`:
+
+```json
+{
+  "mcpServers": {
+    "codebase-atlas": {
+      "command": "atlas-mcp",
+      "args": ["--repo", "."]
+    }
+  }
+}
+```
+
+### Cursor configuration
+
+Add to `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "codebase-atlas": {
+      "command": "atlas-mcp",
+      "args": ["--repo", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+## GitHub Action (PR blast-radius and drift checks)
+
+The repository ships a reusable composite GitHub Action (`action.yml` + `scripts/run_action.py`) that runs change-impact analysis on files modified in a pull request, checks an optional saved snapshot for structural drift, writes a Markdown report to `$GITHUB_STEP_SUMMARY` and `$GITHUB_OUTPUT`, and optionally posts or updates a single PR comment.
+
+```yaml
+name: Codebase Atlas PR Impact
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: battlettt/codebase-atlas@main
+        with:
+          repo: "."
+          snapshot: ".atlas-snapshot.json"
+          post-comment: "true"
+          fail-on-drift: "false"
+          fail-on-high-risk: "false"
+```
+
+Key action inputs: `repo`, `files` (optional explicit list; otherwise auto-detected via `git diff`), `base-ref`, `head-ref`, `snapshot`, `exclude`, `fail-on-drift`, `fail-on-high-risk`, `post-comment`, `github-token`, and `comment-marker`.
+Outputs: `overall-risk`, `analyzed-count`, `direct-dependents-count`, `transitive-dependents-count`, `has-drift`, and `report-markdown`.
+
+You can also run the action script locally:
+
+```
+python3 scripts/run_action.py --repo examples/sample-repo --files "inventory/store.py,web/src/types.ts"
+```
+
+## CLI Reference
 
 | Command | What it does |
 |---|---|
@@ -34,6 +138,7 @@ There is nothing to install. From a checkout:
 | `atlas snapshot <repo> -o map.json` | Writes the map as deterministic JSON (no timestamps, no absolute paths). |
 | `atlas drift <repo> --against map.json` | Lists added, removed, and changed modules, dependencies, and symbols. `--exit-code` exits 1 when anything drifted (useful in CI). `--json`. |
 | `atlas html <repo> -o map.html` | One self-contained interactive HTML file that works offline. |
+| `atlas mcp [--repo <dir>]` | Run the zero-dependency JSON-RPC 2.0 stdio MCP server (NDJSON and `Content-Length` framing). |
 
 Options shared by every command: `--exclude DIR` (repeatable) skips more
 directories, and `--verbose` lists files that were skipped.
@@ -216,4 +321,7 @@ cross-module call chains, a TODO, and a FIXME. The suite also analyses this
 repository itself. It covers parsing for each language, graph edges and
 reasons, reading-order validity, Q&A citations against real lines, refusals,
 impact, issue ranking, the snapshot/drift round trip, HTML offline safety
-(including hostile repo content), the LLM hook, and messy input.
+(including hostile repo content), the LLM hook, live child-process MCP stdio
+round trips (NDJSON and `Content-Length`), the GitHub Action runner (git diff
+detection, summaries, outputs, drift checks, and PR comment create/update),
+and messy input.

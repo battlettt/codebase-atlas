@@ -14,6 +14,7 @@ from .analysis.reading_order import reading_order
 from .analysis.summaries import module_details
 from .atlas import build_atlas
 from .llm import llm_label, module_payload, question_payload, run_llm
+from .mcp import run_stdio_server
 from .report import text
 from .report.html import render_html
 from .retrieval import ask
@@ -67,6 +68,13 @@ def build_parser():
     p = sub.add_parser("html", help="write the interactive offline HTML map")
     _add_repo(p)
     p.add_argument("-o", "--output", required=True, help="output HTML path")
+
+    p = sub.add_parser("mcp", help="run the JSON-RPC 2.0 stdio MCP server for coding agents")
+    p.add_argument(
+        "--repo",
+        default=os.environ.get("ATLAS_DEFAULT_REPO"),
+        help="optional default repository path when tool calls omit `repo`",
+    )
     return parser
 
 
@@ -200,6 +208,11 @@ def main(argv=None, out=None, err=None):
     out = out or sys.stdout
     err = err or sys.stderr
     args = build_parser().parse_args(argv)
+    if args.command == "mcp":
+        if args.repo and not os.path.isdir(args.repo):
+            err.write(f"atlas: {args.repo} is not a directory\n")
+            return 2
+        return run_stdio_server(default_repo=args.repo)
     if not os.path.isdir(args.repo):
         err.write(f"atlas: {args.repo} is not a directory\n")
         return 2

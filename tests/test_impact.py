@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from atlas_test_support import SAMPLE, main_for, run_cli, sample_atlas  # noqa: E402
 
-from codebase_atlas.analysis.impact import analyze_impact, resolve_target  # noqa: E402
+from codebase_atlas.analysis.impact import analyze_impact, analyze_impact_batch, resolve_target  # noqa: E402
 
 
 def _by_path(result):
@@ -72,6 +72,21 @@ def test_cli_impact_output_and_unknown_target():
     assert code == 0 and "inventory/report.py" in out and "Risk:" in out
     code, out, _ = run_cli("impact", SAMPLE, "nope_not_here")
     assert code == 3 and "No file, module, or symbol" in out
+
+
+def test_analyze_impact_batch_aggregates_risk_and_unresolved():
+    batch = analyze_impact_batch(
+        sample_atlas(),
+        ["inventory/store.py", "web/src/types.ts", "inventory/store.py", "README.md"],
+    )
+    assert batch["targets"] == ["inventory/store.py", "web/src/types.ts", "README.md"]
+    assert batch["overall_risk"] == "high"
+    assert batch["summary"]["analyzed_count"] == 2
+    assert batch["summary"]["unresolved_count"] == 1
+    assert batch["unresolved"] == ["README.md"]
+    assert "inventory/report.py" in batch["summary"]["direct_dependents"]
+    assert "web/src/api.ts" in batch["summary"]["direct_dependents"]
+    assert "tests/test_store.py" in batch["summary"]["covering_tests"]
 
 
 if __name__ == "__main__":
